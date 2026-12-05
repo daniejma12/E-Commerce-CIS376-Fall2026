@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Customers - Mini Shop{% endblock %}
+{% block content %}
+  <div class="d-flex justify-content-between align-items-center gap-3 flex-wrap">
+    <h1 class="fw-bold mb-0">Customers</h1>
+    <a class="btn btn-primary" href="/admin/customers/new">Add customer</a>
+  </div>
+  <form method="get" class="d-flex gap-2 my-3" role="search"><input class="form-control" style="max-width:24rem" type="search" name="q" value="{{ search }}" placeholder="Search name or email" aria-label="Search customers"><button class="btn btn-dark">Search</button></form>
+  <div class="table-responsive card shadow-sm"><table class="table table-hover align-middle mb-0">
+    <thead class="table-light"><tr><th>Name</th><th>Email</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>{% for customer in customers %}<tr>
+      <td>{{ customer.full_name }}</td><td>{{ customer.email }}</td>
+      <td>{{ 'Active' if customer.is_active else 'Disabled' }}</td>
+      <td><div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-sm btn-outline-primary" href="/admin/customers/{{ customer.id }}/edit">Edit</a>
+        <form method="post" action="/admin/customers/{{ customer.id }}/toggle"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-sm btn-outline-secondary">{{ 'Disable' if customer.is_active else 'Enable' }}</button></form>
+        <form method="post" action="/admin/customers/{{ customer.id }}/delete"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-sm btn-outline-danger">Delete</button></form>
+      </div></td></tr>{% else %}<tr><td colspan="4">No customers found.</td></tr>{% endfor %}</tbody>
+  </table></div>
+{% endblock %}

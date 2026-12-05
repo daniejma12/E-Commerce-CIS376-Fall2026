@@ -50,10 +50,52 @@ class Admin(Base):
     def check_password(self, password: str):
         return password_hasher.verify(password, self.password_hash)
 
+class Customer(Base):
+    __tablename__ = "customers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    first_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    last_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    phone_number: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    wishlist: Mapped["Wishlist | None"] = relationship(back_populates="customer", cascade="all, delete-orphan", uselist=False)
+    orders: Mapped[list["Order"]] = relationship(back_populates="customer")
+
+    @property
+    def full_name(self):
+        return f"{self.first_name} {self.last_name}"
+
+    def set_password(self, password: str):
+        self.password_hash = password_hasher.hash(password)
+
+    def check_password(self, password: str):
+        return password_hasher.verify(password, self.password_hash)
+
+
+class Wishlist(Base):
+    __tablename__ = "wishlists"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), unique=True, nullable=False)
+    customer: Mapped[Customer] = relationship(back_populates="wishlist")
+    items: Mapped[list["WishlistItem"]] = relationship(back_populates="wishlist", cascade="all, delete-orphan")
+
+
+class WishlistItem(Base):
+    __tablename__ = "wishlist_items"
+    __table_args__ = (UniqueConstraint("wishlist_id", "product_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wishlist_id: Mapped[int] = mapped_column(ForeignKey("wishlists.id"), nullable=False)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
+    wishlist: Mapped[Wishlist] = relationship(back_populates="items")
+    product: Mapped[Product] = relationship()
 
 class Order(Base):
     __tablename__ = "orders"
     id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), nullable=True)
+    customer: Mapped[Customer | None] = relationship(back_populates="orders")
     customer_name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(200), nullable=False)
     address: Mapped[str] = mapped_column(Text, nullable=False)

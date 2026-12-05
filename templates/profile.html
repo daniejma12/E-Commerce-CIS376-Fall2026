@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}My profile - Mini Shop{% endblock %}
+{% block content %}
+  <form method="post" class="card card-body shadow-sm mx-auto p-4" style="max-width: 34rem">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h1 class="fw-bold">My profile</h1>
+    {% if errors %}<div class="alert alert-danger"><ul class="mb-0">{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+    <div class="row g-3 mt-1">
+      <div class="col-sm-6"><label class="form-label">First name<input class="form-control" name="first_name" value="{{ form.get('first_name', current_customer.first_name) }}" required></label></div>
+      <div class="col-sm-6"><label class="form-label">Last name<input class="form-control" name="last_name" value="{{ form.get('last_name', current_customer.last_name) }}" required></label></div>
+    </div>
+    <label class="form-label mt-3">Email<input class="form-control" type="email" name="email" value="{{ form.get('email', current_customer.email) }}" required></label>
+    <label class="form-label mt-3">Phone<input class="form-control" name="phone_number" value="{{ form.get('phone_number', current_customer.phone_number) }}"></label>
+    <hr class="my-4">
+    <h2 class="h5">Change password (optional)</h2>
+    <label class="form-label mt-2">Current password<input class="form-control" type="password" name="current_password"></label>
+    <label class="form-label mt-3">New password (8+ characters)<input class="form-control" type="password" name="new_password"></label>
+    <button class="btn btn-primary mt-4">Save changes</button>
+  </form>
+{% endblock %}

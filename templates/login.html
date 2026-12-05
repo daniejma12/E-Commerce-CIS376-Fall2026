@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Log in - Mini Shop{% endblock %}
+{% block content %}
+  <form method="post" class="card card-body shadow-sm mx-auto p-4" style="max-width: 28rem">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <h1 class="fw-bold">Log in</h1>
+    <label class="form-label mt-3">Email<input class="form-control" type="email" name="email" required autofocus></label>
+    <label class="form-label mt-3">Password<input class="form-control" type="password" name="password" required></label>
+    <button class="btn btn-primary mt-4">Log in</button>
+    <p class="mt-3 mb-0 text-secondary">New here? <a href="/register">Create an account</a></p>
+  </form>
+{% endblock %}

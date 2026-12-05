@@ -15,18 +15,30 @@
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-nav" aria-controls="main-nav" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
       <div class="collapse navbar-collapse" id="main-nav">
       <div class="navbar-nav ms-auto align-items-lg-center">
-        <a class="nav-link" href="/">Products</a>
-        <a class="nav-link" href="/cart">Cart ({{ cart_count }})</a>
-        {% if current_admin %}
-          <a class="nav-link" href="/admin">Admin</a>
-          <form method="post" action="/admin/logout">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn btn-link nav-link">Logout</button>
-          </form>
-        {% else %}
-          <a class="nav-link" href="/admin/login">Admin login</a>
-        {% endif %}
-      </div>
+          <a class="nav-link" href="/">Products</a>
+          <a class="nav-link" href="/cart">Cart ({{ cart_count }})</a>
+          {% if current_admin %}
+            <a class="nav-link" href="/admin">Inventory</a>
+            <a class="nav-link" href="/admin/customers">Customers</a>
+            <a class="nav-link" href="/admin/orders">Orders</a>
+            <form method="post" action="/admin/logout">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-link nav-link">Admin logout</button>
+            </form>
+          {% elif current_customer %}
+            <a class="nav-link" href="/wishlist">Wishlist</a>
+            <a class="nav-link" href="/orders">My orders</a>
+            <a class="nav-link" href="/profile">{{ current_customer.first_name }}</a>
+            <form method="post" action="/logout">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-link nav-link">Logout</button>
+            </form>
+          {% else %}
+            <a class="nav-link" href="/login">Log in</a>
+            <a class="nav-link" href="/register">Register</a>
+            <a class="nav-link" href="/admin/login">Admin</a>
+          {% endif %}
+        </div>
       </div>
     </div>
   </nav>

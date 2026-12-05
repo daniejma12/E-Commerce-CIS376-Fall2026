@@ -4,7 +4,7 @@ import os
 import secrets
 from datetime import timedelta
 from decimal import Decimal
-from .services import catalog_query
+from .services import ORDER_STATUSES, can_transition, catalog_query
 
 from flask import (
     Flask,
@@ -19,11 +19,26 @@ from flask import (
     url_for,
 )
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 
 from .database import SessionLocal
-from .models import Admin, Category, Order, OrderItem, Product
-from .schemas import CheckoutForm, ProductForm
+from .models import (
+    Admin,
+    Category,
+    Customer,
+    Order,
+    OrderItem,
+    Product,
+    Wishlist,
+    WishlistItem,
+)
+from .schemas import (
+    AdminCustomerForm,
+    CheckoutForm,
+    ProductForm,
+    ProfileForm,
+    RegisterForm,
+)
 
 
 app = Flask(
@@ -71,6 +86,7 @@ def shared_page_values():
         "messages": messages,
         "cart_count": sum(session.get("cart", {}).values()),
         "current_admin": session.get("admin_username"),
+        "current_customer": current_customer(),
     }
 
 
@@ -147,7 +163,13 @@ def product_detail(product_id):
     product = find_or_404(Product, product_id)
     if not product.is_active:
         abort(404)
-    return render_template("product_detail.html", product=product)
+    customer = current_customer()
+    in_wishlist = bool(
+        customer
+        and customer.wishlist
+        and any(i.product_id == product.id for i in customer.wishlist.items)
+    )
+    return render_template("product_detail.html", product=product, in_wishlist=in_wishlist)
 
 
 @app.route("/cart/items/<int:product_id>", methods=["POST"])
@@ -200,7 +222,11 @@ def checkout_page():
         flash("Your cart is empty.", "danger")
         return redirect(url_for("view_cart"), code=303)
     total = sum((row["line_total"] for row in rows), Decimal("0.00"))
-    return render_template("checkout.html", rows=rows, total=total, form={}, errors=[])
+    return render_template("checkout.html", rows=rows, total=total, form=(
+            {"name": current_customer().full_name, "email": current_customer().email}
+            if current_customer()
+            else {}
+        ), errors=[])
 
 
 @app.route("/checkout", methods=["POST"])
@@ -231,7 +257,9 @@ def submit_checkout():
             422,
         )
 
+    customer = current_customer()
     order = Order(
+        customer_id=customer.id if customer else None,
         customer_name=form.name,
         email=str(form.email),
         address=form.address,
@@ -257,7 +285,12 @@ def submit_checkout():
 
 @app.route("/orders/<int:order_id>/confirmation")
 def order_confirmation(order_id):
-    return render_template("confirmation.html", order=find_or_404(Order, order_id))
+    order = find_or_404(Order, order_id)
+    customer = current_customer()
+    owner = customer is not None and order.customer_id == customer.id
+    if order_id not in session.get("order_ids", []) and not owner:
+        abort(404)
+    return render_template("confirmation.html", order=order)
 
 
 @app.route("/admin/login")
@@ -452,6 +485,448 @@ def admin_category_delete(category_id):
         get_db().commit()
         flash("Category deleted.", "success")
     return redirect(url_for("admin_dashboard"), code=303)
+
+def current_customer():
+    """Return the logged-in, active customer (or None), cached per request."""
+    if "customer" not in g:
+        customer = None
+        customer_id = session.get("customer_id")
+        if customer_id:
+            customer = get_db().get(Customer, customer_id)
+            if customer is None or not customer.is_active:
+                session.pop("customer_id", None)
+                customer = None
+        g.customer = customer
+    return g.customer
+
+
+def safe_next(target):
+    """Allow only same-site relative paths as post-login destinations."""
+    if target and target.startswith("/") and not target.startswith("//"):
+        return target
+    return url_for("catalog")
+
+
+def require_customer():
+    if current_customer() is None:
+        flash("Please log in to continue.", "danger")
+        return redirect(url_for("login_page", next=request.full_path.rstrip("?")), code=303)
+    return None
+
+
+def back_or(endpoint, **values):
+    referrer = request.referrer or ""
+    if referrer.startswith(request.host_url):
+        return redirect(referrer, code=303)
+    return redirect(url_for(endpoint, **values), code=303)
+
+
+# ---- customer accounts --------------------------------------------------------
+
+@app.route("/register")
+def register_page():
+    return render_template("register.html", form={}, errors=[])
+
+
+@app.route("/register", methods=["POST"])
+def register():
+    check_csrf()
+    values = {
+        "first_name": request.form.get("first_name", ""),
+        "last_name": request.form.get("last_name", ""),
+        "phone_number": request.form.get("phone_number", ""),
+        "email": request.form.get("email", ""),
+        "password": request.form.get("password", ""),
+        "confirm_password": request.form.get("confirm_password", ""),
+    }
+    errors = []
+    form = None
+    try:
+        form = RegisterForm(**values)
+    except ValidationError as error:
+        errors = [item["msg"] for item in error.errors()]
+    if form is not None:
+        if not form.passwords_match():
+            errors.append("Passwords do not match.")
+        email = str(form.email).lower()
+        if get_db().scalar(select(Customer).where(func.lower(Customer.email) == email)):
+            errors.append("That email address is already in use.")
+    if errors:
+        values.pop("password"), values.pop("confirm_password")
+        return render_template("register.html", form=values, errors=errors), 422
+    customer = Customer(
+        email=email,
+        first_name=form.first_name,
+        last_name=form.last_name,
+        phone_number=form.phone_number,
+    )
+    customer.set_password(form.password)
+    get_db().add(customer)
+    get_db().commit()
+    guest_cart = dict(session.get("cart", {}))
+    session.clear()
+    session["customer_id"] = customer.id
+    session["cart"] = guest_cart  # keep what the visitor already added
+    g.pop("customer", None)
+    flash("Welcome! Your account has been created.", "success")
+    return redirect(url_for("catalog"), code=303)
+
+
+@app.route("/login")
+def login_page():
+    return render_template("login.html", next=request.args.get("next", ""))
+
+
+@app.route("/login", methods=["POST"])
+def login():
+    check_csrf()
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "")
+    next_url = request.form.get("next", "")
+    customer = get_db().scalar(select(Customer).where(func.lower(Customer.email) == email))
+    if customer is None or not customer.check_password(password):
+        flash("Incorrect email or password.", "danger")
+        return redirect(url_for("login_page", next=next_url), code=303)
+    if not customer.is_active:
+        flash("This account has been disabled. Please contact an administrator.", "danger")
+        return redirect(url_for("login_page"), code=303)
+    guest_cart = dict(session.get("cart", {}))
+    session.clear()
+    session["customer_id"] = customer.id
+    session["cart"] = guest_cart  # keep what the visitor already added
+    g.pop("customer", None)
+    flash("You are now logged in.", "success")
+    return redirect(safe_next(next_url), code=303)
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    check_csrf()
+    session.clear()
+    flash("You have been logged out.", "success")
+    return redirect(url_for("catalog"), code=303)
+
+
+@app.route("/profile")
+def profile_page():
+    return require_customer() or render_template("profile.html", form={}, errors=[])
+
+
+@app.route("/profile", methods=["POST"])
+def profile_update():
+    login_redirect = require_customer()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    customer = current_customer()
+    values = {
+        "first_name": request.form.get("first_name", ""),
+        "last_name": request.form.get("last_name", ""),
+        "phone_number": request.form.get("phone_number", ""),
+        "email": request.form.get("email", ""),
+    }
+    errors = []
+    form = None
+    try:
+        form = ProfileForm(**values)
+    except ValidationError as error:
+        errors = [item["msg"] for item in error.errors()]
+    new_password = request.form.get("new_password", "")
+    if form is not None:
+        email = str(form.email).lower()
+        duplicate = get_db().scalar(
+            select(Customer).where(func.lower(Customer.email) == email, Customer.id != customer.id)
+        )
+        if duplicate:
+            errors.append("That email address is already in use.")
+    if new_password:
+        if not customer.check_password(request.form.get("current_password", "")):
+            errors.append("Current password is incorrect.")
+        elif len(new_password) < 8:
+            errors.append("New password must be at least 8 characters.")
+    if errors:
+        return render_template("profile.html", form=values, errors=errors), 422
+    customer.first_name, customer.last_name = form.first_name, form.last_name
+    customer.phone_number, customer.email = form.phone_number, email
+    if new_password:
+        customer.set_password(new_password)
+    get_db().commit()
+    flash("Profile updated.", "success")
+    return redirect(url_for("profile_page"), code=303)
+
+
+def own_order_or_404(order_id):
+    order = find_or_404(Order, order_id)
+    customer = current_customer()
+    if customer is None or order.customer_id != customer.id:
+        abort(404)
+    return order
+
+
+@app.route("/orders")
+def order_history():
+    login_redirect = require_customer()
+    if login_redirect:
+        return login_redirect
+    orders = get_db().scalars(
+        select(Order)
+        .where(Order.customer_id == current_customer().id)
+        .order_by(Order.created_at.desc(), Order.id.desc())
+    ).all()
+    return render_template("orders.html", orders=orders)
+
+
+@app.route("/orders/<int:order_id>")
+def order_detail(order_id):
+    return require_customer() or render_template("order_detail.html", order=own_order_or_404(order_id))
+
+
+# ---- wishlist ---------------------------------------------------------------
+
+def wishlist_for(customer):
+    if customer.wishlist is None:
+        wishlist = Wishlist(customer=customer)
+        get_db().add(wishlist)
+        get_db().flush()
+    return customer.wishlist
+
+
+@app.route("/wishlist")
+def wishlist_page():
+    login_redirect = require_customer()
+    if login_redirect:
+        return login_redirect
+    wishlist = current_customer().wishlist
+    items = [i for i in (wishlist.items if wishlist else []) if i.product.is_active]
+    return render_template("wishlist.html", items=items)
+
+
+@app.route("/wishlist/items/<int:product_id>", methods=["POST"])
+def wishlist_add(product_id):
+    login_redirect = require_customer()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    product = find_or_404(Product, product_id)
+    if not product.is_active:
+        abort(404)
+    wishlist = wishlist_for(current_customer())
+    if any(i.product_id == product.id for i in wishlist.items):
+        flash(f"{product.name} is already in your wishlist.", "success")
+    else:
+        wishlist.items.append(WishlistItem(product_id=product.id))
+        get_db().commit()
+        flash(f"Saved {product.name} to your wishlist.", "success")
+    return back_or("wishlist_page")
+
+
+@app.route("/wishlist/items/<int:product_id>/remove", methods=["POST"])
+def wishlist_remove(product_id):
+    login_redirect = require_customer()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    wishlist = current_customer().wishlist
+    line = next((i for i in (wishlist.items if wishlist else []) if i.product_id == product_id), None)
+    if line is not None:
+        wishlist.items.remove(line)
+        get_db().commit()
+    flash("Removed from your wishlist.", "success")
+    return redirect(url_for("wishlist_page"), code=303)
+
+
+# ---- administrator: customers -------------------------------------------------
+
+def admin_customer_form_page(customer=None, values=None, errors=None):
+    return (
+        render_template(
+            "admin/customer_form.html",
+            customer=customer,
+            form=values or {},
+            errors=errors or [],
+        ),
+        422 if errors else 200,
+    )
+
+
+def customer_form_values():
+    return {
+        "first_name": request.form.get("first_name", ""),
+        "last_name": request.form.get("last_name", ""),
+        "phone_number": request.form.get("phone_number", ""),
+        "email": request.form.get("email", ""),
+    }
+
+
+def validate_customer_form(values, customer, password):
+    errors, form = [], None
+    try:
+        form = AdminCustomerForm(**values)
+    except ValidationError as error:
+        errors = [item["msg"] for item in error.errors()]
+    if form is not None:
+        duplicate = get_db().scalar(
+            select(Customer).where(
+                func.lower(Customer.email) == str(form.email).lower(),
+                Customer.id != (customer.id if customer else 0),
+            )
+        )
+        if duplicate:
+            errors.append("That email address is already in use.")
+    if password and len(password) < 8:
+        errors.append("Password must be at least 8 characters.")
+    if customer is None and not password:
+        errors.append("A password is required for a new account.")
+    return form, errors
+
+
+@app.route("/admin/customers")
+def admin_customers():
+    login_redirect = require_admin()
+    if login_redirect:
+        return login_redirect
+    search = request.args.get("q", "").strip()
+    query = select(Customer).order_by(Customer.last_name, Customer.first_name)
+    if search:
+        pattern = f"%{search.lower()}%"
+        query = query.where(
+            func.lower(Customer.email).like(pattern)
+            | func.lower(Customer.first_name).like(pattern)
+            | func.lower(Customer.last_name).like(pattern)
+        )
+    return render_template(
+        "admin/customers.html", customers=get_db().scalars(query).all(), search=search
+    )
+
+
+@app.route("/admin/customers/new")
+def admin_customer_new_page():
+    return require_admin() or admin_customer_form_page()
+
+
+@app.route("/admin/customers/new", methods=["POST"])
+def admin_customer_new():
+    login_redirect = require_admin()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    values = customer_form_values()
+    password = request.form.get("password", "")
+    form, errors = validate_customer_form(values, None, password)
+    if errors:
+        return admin_customer_form_page(values=values, errors=errors)
+    customer = Customer(
+        email=str(form.email).lower(),
+        first_name=form.first_name,
+        last_name=form.last_name,
+        phone_number=form.phone_number,
+    )
+    customer.set_password(password)
+    get_db().add(customer)
+    get_db().commit()
+    flash("Customer account created.", "success")
+    return redirect(url_for("admin_customers"), code=303)
+
+
+@app.route("/admin/customers/<int:customer_id>/edit")
+def admin_customer_edit_page(customer_id):
+    return require_admin() or admin_customer_form_page(customer=find_or_404(Customer, customer_id))
+
+
+@app.route("/admin/customers/<int:customer_id>/edit", methods=["POST"])
+def admin_customer_edit(customer_id):
+    login_redirect = require_admin()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    customer = find_or_404(Customer, customer_id)
+    values = customer_form_values()
+    password = request.form.get("password", "")
+    form, errors = validate_customer_form(values, customer, password)
+    if errors:
+        return admin_customer_form_page(customer=customer, values=values, errors=errors)
+    customer.first_name, customer.last_name = form.first_name, form.last_name
+    customer.phone_number, customer.email = form.phone_number, str(form.email).lower()
+    if password:
+        customer.set_password(password)
+    get_db().commit()
+    flash("Customer updated.", "success")
+    return redirect(url_for("admin_customers"), code=303)
+
+
+@app.route("/admin/customers/<int:customer_id>/toggle", methods=["POST"])
+def admin_customer_toggle(customer_id):
+    login_redirect = require_admin()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    customer = find_or_404(Customer, customer_id)
+    customer.is_active = not customer.is_active
+    get_db().commit()
+    flash(f"Account {'enabled' if customer.is_active else 'disabled'}.", "success")
+    return redirect(url_for("admin_customers"), code=303)
+
+
+@app.route("/admin/customers/<int:customer_id>/delete", methods=["POST"])
+def admin_customer_delete(customer_id):
+    login_redirect = require_admin()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    customer = find_or_404(Customer, customer_id)
+    # Keep order records for the business; detach them from the deleted account.
+    get_db().execute(update(Order).where(Order.customer_id == customer.id).values(customer_id=None))
+    get_db().delete(customer)
+    get_db().commit()
+    flash("Customer account deleted. Past orders were kept.", "success")
+    return redirect(url_for("admin_customers"), code=303)
+
+
+# ---- administrator: orders ---------------------------------------------------
+
+@app.route("/admin/orders")
+def admin_orders():
+    login_redirect = require_admin()
+    if login_redirect:
+        return login_redirect
+    status = request.args.get("status", "")
+    query = select(Order).order_by(Order.created_at.desc(), Order.id.desc())
+    if status in ORDER_STATUSES:
+        query = query.where(Order.status == status)
+    return render_template(
+        "admin/orders.html",
+        orders=get_db().scalars(query).all(),
+        statuses=ORDER_STATUSES,
+        selected_status=status,
+    )
+
+
+@app.route("/admin/orders/<int:order_id>")
+def admin_order_detail(order_id):
+    return require_admin() or render_template(
+        "admin/order_detail.html",
+        order=find_or_404(Order, order_id),
+        statuses=ORDER_STATUSES,
+        can_transition=can_transition,
+    )
+
+
+@app.route("/admin/orders/<int:order_id>/status", methods=["POST"])
+def admin_order_status(order_id):
+    login_redirect = require_admin()
+    if login_redirect:
+        return login_redirect
+    check_csrf()
+    order = find_or_404(Order, order_id)
+    new_status = request.form.get("status", "")
+    if new_status not in ORDER_STATUSES or not can_transition(order.status, new_status):
+        flash(f"An order that is {order.status} cannot change to '{new_status}'.", "danger")
+        return redirect(url_for("admin_order_detail", order_id=order.id), code=303)
+    order.status = new_status
+    get_db().commit()
+    flash(f"Order #{order.id} is now {new_status}.", "success")
+    return redirect(url_for("admin_order_detail", order_id=order.id), code=303)
+
 
 @app.route("/favicon.ico")
 def favicon():

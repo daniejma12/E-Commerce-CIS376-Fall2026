@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if customer else 'Add' }} customer - Mini Shop{% endblock %}
+{% block content %}
+  <form method="post" class="card card-body shadow-sm mx-auto p-4" style="max-width: 34rem">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h1 class="fw-bold">{{ 'Edit' if customer else 'Add' }} customer</h1>
+    {% if errors %}<div class="alert alert-danger"><ul class="mb-0">{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+    <div class="row g-3 mt-1">
+      <div class="col-sm-6"><label class="form-label">First name<input class="form-control" name="first_name" value="{{ form.get('first_name', customer.first_name if customer else '') }}" required></label></div>
+      <div class="col-sm-6"><label class="form-label">Last name<input class="form-control" name="last_name" value="{{ form.get('last_name', customer.last_name if customer else '') }}" required></label></div>
+    </div>
+    <label class="form-label mt-3">Email<input class="form-control" type="email" name="email" value="{{ form.get('email', customer.email if customer else '') }}" required></label>
+    <label class="form-label mt-3">Phone<input class="form-control" name="phone_number" value="{{ form.get('phone_number', customer.phone_number if customer else '') }}"></label>
+    <label class="form-label mt-3">Password{% if customer %} (leave blank to keep the current one){% else %} (8+ characters){% endif %}<input class="form-control" type="password" name="password" {% if not customer %}required{% endif %}></label>
+    <div class="mt-4"><button class="btn btn-primary">Save</button><a class="btn btn-link" href="/admin/customers">Cancel</a></div>
+  </form>
+{% endblock %}
