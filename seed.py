@@ -5,7 +5,7 @@ import os
 from sqlalchemy import select
 
 from mini_shop.database import Base, SessionLocal, engine
-from mini_shop.models import Admin, Category, Product
+from mini_shop.models import Admin, Category, Product, Cart, CartItem
 
 
 def seed():

@@ -4,6 +4,7 @@ import os
 import secrets
 from datetime import timedelta
 from decimal import Decimal
+from .services import catalog_query
 
 from flask import (
     Flask,
@@ -115,6 +116,15 @@ def cart_rows():
             )
     return rows
 
+def parse_quantity(quantity_str):
+    text = str(quantity_str or "").strip()
+    if not text.isdigit():
+        return None
+    quantity_int = int(text)
+    if quantity_int < 1 or quantity_int > 99:
+        return None
+    return quantity_int
+
 
 @app.route("/api/health")
 def health_check():
@@ -123,12 +133,14 @@ def health_check():
 
 @app.route("/")
 def catalog():
-    # TODO (Milestone 4): add search, category filtering, sorting, and pagination.
-    products = get_db().scalars(
-        select(Product).where(Product.is_active.is_(True)).order_by(Product.name)
-    ).all()
-    return render_template("catalog.html", products=products)
-
+    search = request.args.get("q", "").strip()
+    sort = request.args.get("sort", "name_asc")
+    category_raw = request.args.get("category", "")
+    category_id = int(category_raw) if category_raw.isdigit() else None
+    products = get_db().scalars(catalog_query(search, category_id, sort)).all()
+    categories = get_db().scalars(select(Category).order_by(Category.name)).all()
+    return render_template("catalog.html", products=products, categories=categories,
+                           search=search, sort=sort, selected_category=category_id)
 
 @app.route("/products/<int:product_id>")
 def product_detail(product_id):
@@ -144,9 +156,21 @@ def add_to_cart(product_id):
     product = find_or_404(Product, product_id)
     if not product.is_active:
         abort(404)
+
+    quantity_str = request.form.get("quantity", "1").strip()
+    quantity_int = parse_quantity(quantity_str)
+    if quantity_int is None:
+        flash("Invalid quantity", "danger")
+        return redirect(request.referrer or url_for("catalog"), code=303)
+    
     cart = session.get("cart", {})
     key = str(product.id)
-    cart[key] = int(cart.get(key, 0)) + 1
+    updated_quantity = int(cart.get(key, 0)) + quantity_int
+    if updated_quantity > 99:
+        flash("Maximum quantity is 99", "danger")
+        return redirect(request.referrer or url_for("catalog"), code=303)
+
+    cart[key] = updated_quantity
     session["cart"] = cart
     flash(f"Added {product.name} to your cart.", "success")
     return redirect(request.referrer or url_for("catalog"), code=303)
@@ -429,6 +453,9 @@ def admin_category_delete(category_id):
         flash("Category deleted.", "success")
     return redirect(url_for("admin_dashboard"), code=303)
 
+@app.route("/favicon.ico")
+def favicon():
+    return "", 204
 
 @app.errorhandler(404)
 def not_found(error):
