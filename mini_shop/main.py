@@ -280,6 +280,7 @@ def submit_checkout():
     database.commit()
     database.refresh(order)
     session["cart"] = {}
+    session["order_ids"] = session.get("order_ids", []) + [order.id]
     return redirect(url_for("order_confirmation", order_id=order.id), code=303)
 
 
