@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Order #{{ order.id }} - Mini Shop{% endblock %}
+{% block content %}
+  <a href="/orders" class="text-decoration-none">← My orders</a>
+  <h1 class="fw-bold mt-2">Order #{{ order.id }}</h1>
+  <p class="text-secondary">Placed {{ order.created_at.strftime('%Y-%m-%d %H:%M') }} &middot; Status: <strong>{{ order.status }}</strong></p>
+  <div class="row g-4">
+    <div class="col-lg-8"><div class="table-responsive card shadow-sm"><table class="table align-middle mb-0">
+      <thead class="table-light"><tr><th>Product</th><th>Qty</th><th class="text-end">Price</th><th class="text-end">Line total</th></tr></thead>
+      <tbody>{% for item in order.items %}<tr><td>{{ item.product_name }}</td><td>{{ item.quantity }}</td><td class="text-end">${{ '%.2f'|format(item.price_at_purchase) }}</td><td class="text-end">${{ '%.2f'|format(item.line_total) }}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr><th colspan="3" class="text-end">Total</th><th class="text-end">${{ '%.2f'|format(order.total) }}</th></tr></tfoot>
+    </table></div></div>
+    <div class="col-lg-4"><div class="card card-body shadow-sm"><h2 class="h6">Delivery</h2><p class="mb-1">{{ order.customer_name }}</p><p class="mb-1">{{ order.email }}</p><p class="mb-0" style="white-space:pre-line">{{ order.address }}</p></div></div>
+  </div>
+{% endblock %}

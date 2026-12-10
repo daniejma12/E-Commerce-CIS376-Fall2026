@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Mini Shop{% endblock %}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="/static/styles.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+    <div class="container">
+      <a class="navbar-brand fw-bold" href="/">Mini Shop</a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-nav" aria-controls="main-nav" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
+      <div class="collapse navbar-collapse" id="main-nav">
+      <div class="navbar-nav ms-auto align-items-lg-center">
+          <a class="nav-link" href="/">Products</a>
+          <a class="nav-link" href="/cart">Cart ({{ cart_count }})</a>
+          {% if current_admin %}
+            <a class="nav-link" href="/admin">Inventory</a>
+            <a class="nav-link" href="/admin/customers">Customers</a>
+            <a class="nav-link" href="/admin/orders">Orders</a>
+            <form method="post" action="/admin/logout">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-link nav-link">Admin logout</button>
+            </form>
+          {% elif current_customer %}
+            <a class="nav-link" href="/wishlist">Wishlist</a>
+            <a class="nav-link" href="/orders">My orders</a>
+            <a class="nav-link" href="/profile">{{ current_customer.first_name }}</a>
+            <form method="post" action="/logout">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-link nav-link">Logout</button>
+            </form>
+          {% else %}
+            <a class="nav-link" href="/login">Log in</a>
+            <a class="nav-link" href="/register">Register</a>
+            <a class="nav-link" href="/admin/login">Admin</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container py-4 py-lg-5">
+    {% for message in messages %}
+      <div class="alert alert-{{ message.category }}" role="alert">{{ message.text }}</div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
