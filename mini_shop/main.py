@@ -19,12 +19,14 @@ from flask import (
     url_for,
 )
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 
 from .database import SessionLocal
 from .models import (
     Admin,
     Category,
+    Cart,
+    CartItem,
     Customer,
     Order,
     OrderItem,
@@ -132,6 +134,45 @@ def cart_rows():
             )
     return rows
 
+
+def persist_customer_cart(customer_id, cart):
+    if customer_id is None:
+        return
+
+    database = get_db()
+    saved_cart = database.scalar(select(Cart).where(Cart.customer_id == customer_id))
+    if saved_cart is None:
+        saved_cart = Cart(customer_id=customer_id)
+        database.add(saved_cart)
+        database.flush()
+
+    saved_cart.items.clear()
+    database.flush()
+    for product_id, quantity in cart.items():
+        quantity = int(quantity)
+        if quantity > 0:
+            saved_cart.items.append(
+                CartItem(product_id=int(product_id), quantity=min(quantity, 99))
+            )
+    database.commit()
+
+
+def restore_customer_cart(customer_id, guest_cart=None):
+    database = get_db()
+    saved_cart = database.scalar(select(Cart).where(Cart.customer_id == customer_id))
+    saved = {
+        str(item.product_id): item.quantity
+        for item in (saved_cart.items if saved_cart else [])
+    }
+    merged = dict(saved)
+    for product_id, quantity in (guest_cart or {}).items():
+        merged[str(product_id)] = min(
+            99,
+            int(merged.get(str(product_id), 0)) + int(quantity),
+        )
+    persist_customer_cart(customer_id, merged)
+    return merged
+
 def parse_quantity(quantity_str):
     text = str(quantity_str or "").strip()
     if not text.isdigit():
@@ -194,6 +235,7 @@ def add_to_cart(product_id):
 
     cart[key] = updated_quantity
     session["cart"] = cart
+    persist_customer_cart(current_customer().id if current_customer() else None, cart)
     flash(f"Added {product.name} to your cart.", "success")
     return redirect(request.referrer or url_for("catalog"), code=303)
 
@@ -211,7 +253,29 @@ def remove_from_cart(product_id):
     cart = session.get("cart", {})
     cart.pop(str(product_id), None)
     session["cart"] = cart
+    persist_customer_cart(current_customer().id if current_customer() else None, cart)
     flash("Item removed from the cart.", "success")
+    return redirect(url_for("view_cart"), code=303)
+
+
+@app.route("/cart/items/<int:product_id>/quantity", methods=["POST"])
+def update_cart_quantity(product_id):
+    check_csrf()
+    cart = session.get("cart", {})
+    key = str(product_id)
+    if key not in cart:
+        flash("That item is not in your cart.", "danger")
+        return redirect(url_for("view_cart"), code=303)
+
+    quantity = parse_quantity(request.form.get("quantity", "").strip())
+    if quantity is None:
+        flash("Quantity must be between 1 and 99.", "danger")
+        return redirect(url_for("view_cart"), code=303)
+
+    cart[key] = quantity
+    session["cart"] = cart
+    persist_customer_cart(current_customer().id if current_customer() else None, cart)
+    flash("Cart quantity updated.", "success")
     return redirect(url_for("view_cart"), code=303)
 
 
@@ -280,6 +344,7 @@ def submit_checkout():
     database.commit()
     database.refresh(order)
     session["cart"] = {}
+    persist_customer_cart(customer.id if customer else None, {})
     session["order_ids"] = session.get("order_ids", []) + [order.id]
     return redirect(url_for("order_confirmation", order_id=order.id), code=303)
 
@@ -567,7 +632,7 @@ def register():
     guest_cart = dict(session.get("cart", {}))
     session.clear()
     session["customer_id"] = customer.id
-    session["cart"] = guest_cart  # keep what the visitor already added
+    session["cart"] = restore_customer_cart(customer.id, guest_cart)
     g.pop("customer", None)
     flash("Welcome! Your account has been created.", "success")
     return redirect(url_for("catalog"), code=303)
@@ -594,7 +659,7 @@ def login():
     guest_cart = dict(session.get("cart", {}))
     session.clear()
     session["customer_id"] = customer.id
-    session["cart"] = guest_cart  # keep what the visitor already added
+    session["cart"] = restore_customer_cart(customer.id, guest_cart)
     g.pop("customer", None)
     flash("You are now logged in.", "success")
     return redirect(safe_next(next_url), code=303)

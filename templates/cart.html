@@ -10,6 +10,12 @@
             <div><h2 class="h6 mb-1">{{ row.product.name }}</h2><span class="text-secondary">Quantity: {{ row.quantity }} × ${{ '%.2f'|format(row.product.price) }}</span></div>
             <div class="d-flex align-items-center gap-3">
               <strong>${{ '%.2f'|format(row.line_total) }}</strong>
+              <form method="post" action="/cart/items/{{ row.product.id }}/quantity" class="d-flex align-items-center gap-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <label class="visually-hidden" for="quantity-{{ row.product.id }}">Quantity</label>
+                <input id="quantity-{{ row.product.id }}" class="form-control form-control-sm" style="width: 5rem" type="number" name="quantity" value="{{ row.quantity }}" min="1" max="99" required>
+                <button class="btn btn-sm btn-outline-primary">Update</button>
+              </form>
               <form method="post" action="/cart/items/{{ row.product.id }}/remove">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button class="btn btn-sm btn-outline-danger">Remove</button>
@@ -23,7 +29,6 @@
       <span class="fs-5">Total: <strong>${{ '%.2f'|format(total) }}</strong></span>
       <a href="/checkout" class="btn btn-primary btn-lg">Checkout</a>
     </div>
-    <p class="text-secondary text-end mt-2">Updating quantities is intentionally left for Milestone 4.</p>
   {% else %}
     <div class="alert alert-secondary mt-4">Your cart is empty. <a href="/">Browse products</a>.</div>
   {% endif %}
